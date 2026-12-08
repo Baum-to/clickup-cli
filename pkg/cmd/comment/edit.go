@@ -15,6 +15,7 @@ type editOptions struct {
 	commentID string
 	body      string
 	editor    bool
+	plain     bool
 }
 
 // NewCmdEdit returns the "comment edit" command.
@@ -29,7 +30,8 @@ func NewCmdEdit(f *cmdutil.Factory) *cobra.Command {
 		Long: `Edit an existing comment on a ClickUp task.
 
 COMMENT_ID is required as the first argument.
-If BODY is not provided (or --editor is used), your editor opens for composing the new text.`,
+If BODY is not provided (or --editor is used), your editor opens for composing the new text.
+Markdown and @mentions work as for 'comment add'; --plain posts the body as typed.`,
 		Args:              cobra.RangeArgs(1, 2),
 		PersistentPreRunE: cmdutil.NeedsAuth(f),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -42,6 +44,7 @@ If BODY is not provided (or --editor is used), your editor opens for composing t
 	}
 
 	cmd.Flags().BoolVarP(&opts.editor, "editor", "e", false, "Open editor to compose comment body")
+	cmd.Flags().BoolVar(&opts.plain, "plain", false, "Post the body as typed, without Markdown formatting")
 
 	return cmd
 }
@@ -75,7 +78,7 @@ func editRun(opts *editOptions) error {
 	// and Resolved (bool) fields which would zero-out existing values when only
 	// updating comment text.
 	ctx := context.Background()
-	payload := map[string]string{"comment_text": body}
+	payload := buildPayload(opts.factory, client, body, opts.plain)
 	if err := apiv2.Do(ctx, client, "PUT", fmt.Sprintf("comment/%s", opts.commentID), payload, nil); err != nil {
 		return fmt.Errorf("API request failed: %w", err)
 	}
