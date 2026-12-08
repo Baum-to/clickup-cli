@@ -19,6 +19,7 @@ type addOptions struct {
 	taskID  string
 	body    string
 	editor  bool
+	plain   bool
 }
 
 // NewCmdAdd returns the "comment add" command.
@@ -37,9 +38,18 @@ If BODY is not provided (or --editor is used), your editor opens for composing t
 
 Use @username in the body to @mention workspace members. Usernames are resolved
 against your workspace member list (see 'clickup member list') with case-insensitive
-matching. Resolved mentions become real ClickUp @mentions that send notifications.`,
+matching. Resolved mentions become real ClickUp @mentions that send notifications.
+
+Markdown in the body is posted as ClickUp formatting: headings (# to ###),
+**bold**, *italic*, ~~strikethrough~~, ` + "`code`" + `, [links](url), bullet, numbered
+and check lists (- [ ]), > quotes and fenced code blocks. Tables and --- rules
+are not ClickUp comment formats and stay as plain text. Use --plain to post the
+body exactly as typed.`,
 		Example: `  # Add a comment to the task detected from the current branch
   clickup comment add "" "Fixed the login bug"
+
+  # A formatted comment (Markdown renders as ClickUp formatting)
+  clickup comment add abc123 $'**Fixed on staging.**\n\n- Raised the timeout\n- [ ] Approve to ship'
 
   # Add a comment to a specific task
   clickup comment add abc123 "Deployed to staging"
@@ -66,6 +76,7 @@ matching. Resolved mentions become real ClickUp @mentions that send notification
 	}
 
 	cmd.Flags().BoolVarP(&opts.editor, "editor", "e", false, "Open editor to compose comment body")
+	cmd.Flags().BoolVar(&opts.plain, "plain", false, "Post the body as typed, without Markdown formatting")
 
 	return cmd
 }
@@ -123,25 +134,13 @@ func addRun(opts *addOptions) error {
 
 	commentPath := fmt.Sprintf("task/%s/comment%s", taskID, cmdutil.CustomIDQueryParam(cfg, isCustomID))
 
-	// Build comment payload, resolving @mentions to real ClickUp user tags.
-	var payload interface{}
-	if strings.Contains(body, "@") {
-		if members, mErr := fetchWorkspaceMembers(opts.factory, client); mErr == nil && len(members) > 0 {
-			if blocks, resolved := buildCommentBlocks(body, members); len(resolved) > 0 {
-				for _, name := range resolved {
-					fmt.Fprintf(ios.ErrOut, "Mentioning %s\n", cs.Bold("@"+name))
-				}
-				payload = map[string]interface{}{"comment": blocks}
-			}
-		}
-	}
-	if payload == nil {
-		payload = map[string]string{"comment_text": body}
-	}
+	// Build comment payload: Markdown becomes ClickUp formatting and @mentions
+	// become real ClickUp user tags.
+	payload := buildPayload(opts.factory, client, body, opts.plain)
 
 	// TODO: swap to generated wrapper — CreateTaskComment accepts only
 	// CommentText string, but this code sends structured comment blocks
-	// (with @mention tags) as the payload when mentions are resolved.
+	// (formatting and @mention tags) as the payload.
 	ctx := context.Background()
 	if err := apiv2.Do(ctx, client, "POST", commentPath, payload, nil); err != nil {
 		return fmt.Errorf("API request failed: %w", err)
@@ -160,11 +159,30 @@ func addRun(opts *addOptions) error {
 	return nil
 }
 
+// buildPayload returns the request body for a comment, reply or edit, printing
+// each @mention it resolved. Workspace members are fetched only when the body
+// has an "@" in it.
+func buildPayload(f *cmdutil.Factory, client *api.Client, body string, plain bool) map[string]interface{} {
+	ios := f.IOStreams
+	var members map[string]workspaceMember
+	if strings.Contains(body, "@") {
+		if m, err := fetchWorkspaceMembers(f, client); err == nil {
+			members = m
+		}
+	}
+	payload, resolved := commentPayload(body, plain, members)
+	for _, name := range resolved {
+		fmt.Fprintf(ios.ErrOut, "Mentioning %s\n", ios.ColorScheme().Bold("@"+name))
+	}
+	return payload
+}
+
 // mentionBlock represents a single block in a ClickUp structured comment.
 type mentionBlock struct {
-	Text string       `json:"text,omitempty"`
-	Type string       `json:"type,omitempty"`
-	User *mentionUser `json:"user,omitempty"`
+	Text       string       `json:"text,omitempty"`
+	Type       string       `json:"type,omitempty"`
+	User       *mentionUser `json:"user,omitempty"`
+	Attributes attrs        `json:"attributes,omitempty"`
 }
 
 // mentionUser represents a user reference in a structured comment tag.

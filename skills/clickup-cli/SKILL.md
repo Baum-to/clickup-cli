@@ -1,6 +1,6 @@
 ---
 name: clickup-cli
-description: ClickUp CLI for managing Baum's active tasks, sprints, comments, statuses, and Docs. Use for generic task requests such as creating/editing tasks, checking tasks or sprint status, adding comments, closing tasks, linking PRs, managing Docs and pages, or searching tasks. Prefer this CLI; call the ClickUp API for what it lacks (creating custom fields, list statuses, views, task links).
+description: ClickUp CLI for managing Baum's active tasks, sprints, comments, statuses, and Docs. Use for generic task requests such as creating/editing tasks, checking tasks or sprint status, adding or formatting comments (Markdown renders as ClickUp formatting), closing tasks, linking PRs, managing Docs and pages, or searching tasks. Prefer this CLI; call the ClickUp API for what it lacks (creating custom fields, list statuses, views, task links).
 ---
 
 # ClickUp CLI (`clickup`)
@@ -329,6 +329,44 @@ clickup comment edit <comment-id> "Updated text"
 clickup comment delete <comment-id>
 ```
 
+### Format comments with Markdown
+
+ClickUp comments support rich formatting (headings, bold, lists, checklists, code, links, quotes). Use it: Kevin reads these comments, and a formatted comment is much easier to scan than a wall of text. Routes, tested on 8 Dec 2026:
+
+| Route | Markdown renders? |
+|-------|-------------------|
+| `clickup comment add` / `reply` / `edit` (this CLI) | **Yes**: converts Markdown to ClickUp formatting; `@username` mentions still work. `--plain` posts the text as typed |
+| `diggi-cu comment <task> --text "..."` / `diggi-cu reply` (Mac hubs, posts as Diggi) | **Yes** (`--plain` to opt out) |
+| ClickUp MCP `clickup_create_comment` (posts as whoever the MCP is signed in as) | **Yes** |
+| REST `POST /task/{id}/comment` with `comment_text` | **No**: shows `**`, `##` and `- [ ]` as literal characters |
+| REST with a `comment` array of rich-text ops | **Yes**: this is what the routes above send |
+
+If `clickup comment add --help` doesn't mention Markdown, the machine's CLI is older than this change and posts Markdown as raw text: use `diggi-cu` or the MCP instead, and say the CLI needs rebuilding.
+
+What reads well in a comment:
+
+```markdown
+**Fixed and on staging.** The login timeout is gone.
+
+### What changed
+- Raised the API timeout to 30s in `auth/client.ts`
+- Added a retry for slow connections
+
+### Needs you
+- [ ] Approve it to ship
+
+PR: [#412 Fix login timeout](https://github.com/...)
+```
+
+- Lead with a one-line **bold** headline: what happened or what's needed.
+- Use `###` headings only when a comment has two or more distinct parts, and bullets for lists of things.
+- Use `- [ ]` checklist items for anything Kevin has to do.
+- Write links as `[name](url)`, never as bare URLs (same rule as Diggi's "links, not codes").
+- Put commands and output in fenced code blocks, and file names and identifiers in backticks.
+- Supported: `#`–`###` headings, `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, links, bullet, numbered and check lists (indent two spaces to nest), `>` quotes and fenced code blocks. **Not supported:** tables and `---` rules, which show as raw text, so use bullets instead.
+- `@Name` in Markdown doesn't notify anyone. Use the CLI's `@username` resolution, or the MCP's `[@Name](#user_mention#<user_id>)`.
+- To make the rich-text array yourself, put each line's block format on the `"\n"` that ends the line: `[{"text":"Done","attributes":{"bold":true}},{"text":"\nitem"},{"text":"\n","attributes":{"list":"bullet"}}]`. Working converters: `pkg/cmd/comment/markdown.go` in Baum-to/clickup-cli and `md_to_ops` in Diggi's `tools/diggi-cu`.
+
 ## Git & GitHub Integration
 
 The CLI auto-detects task IDs from git branch names. Branch naming convention: `feature/CU-abc123-description` or `CU-abc123/description`.
@@ -596,6 +634,7 @@ chmod +x /tmp/cu.sh
 - **Archive filtering**: `task recent` automatically excludes tasks from archived folders
 - **Custom IDs**: Supports both native IDs and custom IDs (e.g., `CU-abc123`)
 - **@mentions**: Comment add resolves `@username` to real ClickUp user tags
+- **Comment formatting**: `comment add`, `reply` and `edit` render Markdown as ClickUp formatting (`--plain` to post as typed); see [Format comments with Markdown](#format-comments-with-markdown)
 - **Bulk operations**: `task create --from-file` creates many tasks from JSON; `task edit ID1 ID2 ...` applies the same changes to multiple tasks. To bulk-edit subtasks: view the parent with `--json`, extract subtask IDs from `.subtasks[].id`, then pass them all to `task edit`
 - **Subtask visibility**: `task view` shows subtask due/start dates inline, so you can spot-check deadlines without viewing each subtask individually
 - **Multi-list**: `task list-add`/`task list-remove` manage secondary list memberships — useful for cross-team sprint planning
